@@ -17,13 +17,13 @@ from homeassistant.components.light import (
     LightEntity,
 )
 from homeassistant.helpers import (entity_platform, service)
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from datetime import timedelta
 
 import custom_components.neviweb as neviweb
 from . import (
     NeviwebClient,
     NeviwebDeviceInfo,
-    SCAN_INTERVAL,
 )
 from .const import (
     DOMAIN,
@@ -39,6 +39,7 @@ from .const import (
     SERVICE_SET_OPERATION_MODE_SCHEMA,
     SERVICE_SET_OCCUPANCY_MODE_SCHEMA,
 )
+from .coordinator import NeviwebCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,7 +64,8 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     entities = []
     for device in data.devices:
         if device.type in IMPLEMENTED_DEVICE_TYPES:
-            entities.append(NeviwebLight(data.neviweb_client, device))
+            entities.append(NeviwebLight(
+                data.neviweb_client, device, data.coordinators[device.id]))
 
     async_add_entities(entities, True)
 
@@ -89,11 +91,13 @@ def brightness_from_percentage(percent):
     """Convert percentage to absolute value 0..255."""
     return int((percent * 255.0) / 100.0)
 
-class NeviwebLight(LightEntity):
+class NeviwebLight(CoordinatorEntity, LightEntity):
     """Implementation of a neviweb light."""
 
-    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo):
+    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo,
+        coordinator: NeviwebCoordinator):
         """Initialize."""
+        super().__init__(coordinator)
         self._device = device
         self._client = client
         self._wattage_override = 0 # keyCheck("wattageOverride", device_info, 0, name)
@@ -104,44 +108,19 @@ class NeviwebLight(LightEntity):
         self._is_dimmable = device.type in DEVICE_TYPE_DIMMER
         _LOGGER.debug("Setting up light %s", self._device.name)
 
+    def _handle_coordinator_update(self, write_state=True):
+        data = self.coordinator.data or {}
+        self._brightness_pct = data.get("brightness", 0.0)
+        self._operation_mode = data.get("operation_mode", MODE_MANUAL)
+        self._rssi = data.get(ATTR_RSSI)
+        self._wattage_override = data.get("wattage_override", 0)
+        self._occupancy = data.get("occupancy")
+        if write_state:
+            super()._handle_coordinator_update()
+
     async def async_update(self):
         """Get the latest data from neviweb and update the state."""
-        start = time.time()
-        device_data = await self._client.async_get_device_attributes(
-            self.unique_id, UPDATE_ATTRIBUTES)
-        end = time.time()
-        elapsed = round(end - start, 3)
-        _LOGGER.debug("Updating %s (%s sec): %s",
-            self._device.name, elapsed, device_data)
-        if "error" not in device_data:
-            if "errorCode" not in device_data:
-                self._brightness_pct = device_data[ATTR_INTENSITY] if \
-                    device_data[ATTR_INTENSITY] is not None else 0.0
-                self._operation_mode = device_data[ATTR_POWER_MODE] if \
-                    device_data[ATTR_POWER_MODE] is not None else MODE_MANUAL
-                self._rssi = device_data[ATTR_RSSI]
-                self._wattage_override = device_data[ATTR_WATTAGE_OVERRIDE]
-                self._occupancy = device_data[ATTR_OCCUPANCY_MODE]
-                return
-            else:
-                if device_data["errorCode"] == "ReadTimeout":
-                    _LOGGER.warning("Error in reading device %s: (%s), too slow to respond or busy.", self._device.name, device_data)
-                else:
-                    _LOGGER.warning("Unknown errorCode, device: %s, error: %s", self._device.name, device_data)
-            return
-        else:
-            if device_data["error"]["code"] == "DVCCOMMTO":  
-                _LOGGER.warning("Cannot update %s: %s. Device is busy or does not respond quickly enough.", self._device.name, device_data)
-            elif device_data["error"]["code"] == "SVCINVREQ":
-                _LOGGER.warning("Invalid or malformed request to Neviweb, %s:",  device_data)
-            elif device_data["error"]["code"] == "DVCACTNSPTD":
-                _LOGGER.warning("Device action not supported, %s:",  device_data)
-            elif device_data["error"]["code"] == "DVCUNVLB":
-                _LOGGER.warning("Device %s unavailable, Neviweb maintnance update, %s:", self._device.name, device_data)
-            elif device_data["error"]["code"] == "SVCERR":
-                _LOGGER.warning("Device %s statistics unavailables, %s:", self._device.name, device_data)
-            else:
-                _LOGGER.warning("Unknown error, device: %s, error: %s", self._device.name, device_data)
+        self._handle_coordinator_update(False)
 
     @property
     def supported_color_modes(self):
@@ -204,10 +183,12 @@ class NeviwebLight(LightEntity):
         elif self._is_dimmable:
             brightness_pct = 101 # Sets the light to last known brightness.
         await self._client.async_set_brightness(self.unique_id, brightness_pct)
+        await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs):
         """Turn the light off."""
         await self._client.async_set_brightness(self.unique_id, 0)
+        await self.coordinator.async_request_refresh()
 
     @property
     def extra_state_attributes(self):
@@ -230,9 +211,11 @@ class NeviwebLight(LightEntity):
         _LOGGER.debug("async_set_operation_mode %s for %s ", operation_mode,
             self._device.name)
         await self._client.async_set_operation_mode(self.unique_id, operation_mode)
+        await self.coordinator.async_request_refresh()
 
     async def async_set_occupancy_mode(self, occupancy_mode):
         _LOGGER.debug("async_set_occupancy_mode %s for %s ", occupancy_mode,
             self._name)
         await self._client.async_set_occupancy_mode(self.unique_id, occupancy_mode)
+        await self.coordinator.async_request_refresh()
         

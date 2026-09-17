@@ -11,6 +11,7 @@ NEVIWEB_PLATFORMS = [
     Platform.LIGHT,
     Platform.SWITCH,
     Platform.SELECT,
+    Platform.SENSOR,
 ]
 NEVIWEB_GATEWAY_SKU = ["GT125", "GT130"]
 DEFAULT_SCAN_INTEVAL = 540

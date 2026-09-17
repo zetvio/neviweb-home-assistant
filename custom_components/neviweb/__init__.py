@@ -1,8 +1,13 @@
 import logging
 import asyncio
+import time
 from datetime import timedelta
-from ratelimit import limits, RateLimitException
-from tenacity import retry, wait_random_exponential, retry_if_exception_type
+from tenacity import (
+    retry,
+    wait_random_exponential,
+    retry_if_exception_type,
+    stop_after_attempt,
+)
 
 from homeassistant.const import (
     CONF_EMAIL,
@@ -11,6 +16,8 @@ from homeassistant.const import (
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.exceptions import ConfigEntryNotReady
 from .const import (
     DOMAIN,
     ATTR_ONOFF,
@@ -26,6 +33,7 @@ from .const import (
     DEFAULT_SCAN_INTEVAL,
     NEVIWEB_GATEWAY_SKU,
 )
+from .coordinator import NeviwebCoordinator
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,6 +43,7 @@ HTTP_GET = "GET"
 HTTP_POST = "POST"
 HTTP_PUT = "PUT"
 RATELIMIT_PER_SECOND = 10
+INITIAL_REFRESH_TIMEOUT = 30
 
 async def async_setup(hass, hass_config):
     """Set up neviweb."""
@@ -46,6 +55,10 @@ async def async_setup(hass, hass_config):
         restart Home Assistant.")
         return False
     return True
+
+def _neviweb_retry_wait(retry_state):
+    """Wait for the rate-limit window or back off API communication retries."""
+    return wait_random_exponential(multiplier=1, max=15)(retry_state)
 
 async def async_setup_entry(hass, entry):
     """Set up neviweb via a config entry."""
@@ -69,15 +82,41 @@ async def async_setup_entry(hass, entry):
   
     if len(devices) == 0:
         _LOGGER.error("No neviweb devices found.")
+        await client.async_logout()
         return False
 
-    data = NeviwebData(client, devices)
+    scan_interval = timedelta(seconds=entry.data.get(CONF_SCAN_INTERVAL,
+        DEFAULT_SCAN_INTEVAL))
+    data = NeviwebData(hass, client, devices, scan_interval)
     hass.data[DOMAIN] = data
 
-    global SCAN_INTERVAL
-    SCAN_INTERVAL = timedelta(seconds=entry.data.get(CONF_SCAN_INTERVAL,
-        DEFAULT_SCAN_INTEVAL))
-    _LOGGER.debug("Setting scan interval to: %s", SCAN_INTERVAL)
+    for coordinator in data.coordinators.values():
+        try:
+            await asyncio.wait_for(
+                coordinator.async_config_entry_first_refresh(),
+                timeout=INITIAL_REFRESH_TIMEOUT,
+            )
+        except UpdateFailed as err:
+            _LOGGER.warning(
+                "Unable to refresh Neviweb device %s during setup: %s",
+                coordinator.device_id,
+                err,
+            )
+        except ConfigEntryNotReady as err:
+            _LOGGER.warning(
+                "Unable to refresh Neviweb device %s during setup; "
+                "it will be retried during normal polling: %s",
+                coordinator.device_id,
+                err,
+            )
+        except asyncio.TimeoutError:
+            _LOGGER.warning(
+                "Timed out refreshing Neviweb device %s during setup; "
+                "it will be retried during normal polling",
+                coordinator.device_id,
+            )
+
+    _LOGGER.debug("Setting scan interval to: %s", scan_interval)
 
     device_registry = dr.async_get(hass)
     gateway_registry_ids = {}
@@ -101,7 +140,12 @@ async def async_setup_entry(hass, entry):
         if device.parent_id is not None:
             device.via_device_id = gateway_registry_ids.get(str(device.parent_id))
     
-    await hass.config_entries.async_forward_entry_setups(entry, NEVIWEB_PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(
+            entry, NEVIWEB_PLATFORMS)
+    except Exception:
+        await client.async_logout()
+        raise
 
     return True
 
@@ -112,17 +156,27 @@ async def async_unload_entry(hass, entry):
         entry, NEVIWEB_PLATFORMS
     )
     if unload_ok:
+        for coordinator in hass.data[DOMAIN].coordinators.values():
+            await coordinator.async_shutdown()
+        await hass.data[DOMAIN].neviweb_client.async_logout()
         hass.data.pop(DOMAIN)
     return unload_ok
 
 
 class NeviwebData:
 
-    def __init__(self, client, devices):
+    def __init__(self, hass, client, devices, scan_interval):
         """Init the neviweb data object."""
         # from pyneviweb import NeviwebClient
         self.neviweb_client = client
         self.devices = devices
+        self.coordinators = {
+            device.id: NeviwebCoordinator(
+                hass, client, device, scan_interval)
+            for device in devices
+            if device.sku not in NEVIWEB_GATEWAY_SKU
+            and NeviwebCoordinator._get_attributes(device)
+        }
 
 
 # According to HA:
@@ -135,6 +189,10 @@ class NeviwebData:
 
 class PyNeviwebError(Exception):
     pass
+
+
+class NeviwebCommunicationError(PyNeviwebError):
+    """A temporary Neviweb device communication failure."""
 
 class NeviwebAccount(object):
     def __init__(self, account_data):
@@ -187,6 +245,8 @@ class NeviwebClient(object):
         self._password = password
         self._headers = {}
         self._account = None
+        self._request_lock = asyncio.Lock()
+        self._last_request = 0.0
 
     async def async_login(self):
         url = API_URL + "/login"
@@ -199,6 +259,18 @@ class NeviwebClient(object):
         response = await self._async_http_request(HTTP_POST, url, json=json)
         self._headers["Session-Id"] = response["session"]
         self._account = NeviwebAccount(response["account"])
+
+    async def async_logout(self):
+        """Close the active Neviweb session."""
+        if "Session-Id" not in self._headers:
+            return
+        try:
+            await self._async_http_request(HTTP_GET, API_URL + "/logout")
+        except Exception as err:  # pylint: disable=broad-except
+            _LOGGER.warning("Unable to close Neviweb session: %s", err)
+        finally:
+            self._headers.pop("Session-Id", None)
+            self._account = None
 
     async def async_get_locations(self):
         url = API_URL + "/locations"
@@ -221,11 +293,22 @@ class NeviwebClient(object):
         }
         devices = await self._async_http_request(HTTP_GET, url, params=params)
 
+        available_devices = []
         for device in devices:
-            attributes = await self.async_get_device_attributes(device["id"],
-                [ATTR_SIGNATURE])
+            try:
+                attributes = await self.async_get_device_attributes(
+                    device["id"], [ATTR_SIGNATURE])
+            except NeviwebCommunicationError as err:
+                _LOGGER.warning(
+                    "Skipping unavailable Neviweb device %s: %s",
+                    device["id"],
+                    err,
+                )
+                continue
             if ATTR_SIGNATURE in attributes:
                 device[ATTR_SIGNATURE] = attributes[ATTR_SIGNATURE]
+            available_devices.append(device)
+        devices = available_devices
         _LOGGER.debug("Found %s device(s) in location %s: %s", len(devices),
             location_id, devices)
 
@@ -251,7 +334,16 @@ class NeviwebClient(object):
         params = {
             "attributes": ",".join(attributes)
         }
-        return await self._async_http_request(HTTP_GET, url, params=params) 
+        request = self._async_http_request.retry_with(
+            stop=stop_after_attempt(1))
+        return await request(
+            self,
+            HTTP_GET,
+            url,
+            params=params,
+            device_id=device_id,
+            retry_communication=False,
+        )
 
     async def async_get_device_daily_stats(self, device_id):
         url = API_URL + f"/device/{device_id}/statistics/30days"
@@ -309,14 +401,21 @@ class NeviwebClient(object):
         _LOGGER.debug("Setting device %s attributes: %s", device_id, data)
         return await self._async_http_request(HTTP_PUT, url, data=data)
 
-    @retry(wait=wait_random_exponential(multiplier=1, max=15),
-           retry=retry_if_exception_type(RateLimitException),
+    @retry(wait=_neviweb_retry_wait,
+           retry=retry_if_exception_type(NeviwebCommunicationError),
+           stop=stop_after_attempt(10),
+           reraise=True,
            sleep=asyncio.sleep)
-    @limits(calls=RATELIMIT_PER_SECOND, period=1)
     async def _async_http_request(self, method, url, params=None, json=None,
-        data=None):
+        data=None, device_id=None, retry_communication=True):
         # _LOGGER.debug("%s %s params=%s, json=%s, data=%s", method, url, 
         #     params, json, data)
+        async with self._request_lock:
+            elapsed = time.monotonic() - self._last_request
+            wait_time = (1 / RATELIMIT_PER_SECOND) - elapsed
+            if wait_time > 0:
+                await asyncio.sleep(wait_time)
+            self._last_request = time.monotonic()
         async with self._session.request(
             method, url, headers=self._headers, params=params, json=json,
             data=data) as resp:
@@ -325,10 +424,11 @@ class NeviwebClient(object):
                 raise PyNeviwebError("Bad response status")
             ret = await resp.json()
             # _LOGGER.debug("response json: %s", ret)
-            self._handle_errors(ret)
+            self._handle_errors(ret, device_id, retry_communication)
             return ret
 
-    def _handle_errors(self, response):
+    def _handle_errors(
+        self, response, device_id=None, retry_communication=True):
         if "error" in response:
             error_code = response["error"]["code"]
             if error_code == "USRSESSEXP":
@@ -345,6 +445,21 @@ class NeviwebClient(object):
             if error_code == "USRINVUP":
                 # This error is expected during login with bad credentials
                 raise PyNeviwebError("Invalid credentials")
-            _LOGGER.error("Unknown neviweb error: %s. Full response: %s", error_code, response)
-            raise PyNeviwebError(f"Unknown neviweb error: {error_code}")
+            if error_code == "DVCCOMMTO":
+                _LOGGER.warning(
+                    "Neviweb device %s communication timeout%s: %s",
+                    device_id or "unknown",
+                    "; retrying" if retry_communication else "",
+                    response,
+                )
+                raise NeviwebCommunicationError(
+                    f"Device communication timeout: {response}")
+            _LOGGER.error(
+                "Neviweb device %s returned error %s. Full response: %s",
+                device_id or "unknown",
+                error_code,
+                response,
+            )
+            raise PyNeviwebError(f"Neviweb error for device {device_id}: "
+                                 f"{error_code}")
             

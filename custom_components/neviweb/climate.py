@@ -27,6 +27,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     ATTR_TEMPERATURE,
 )
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from datetime import timedelta
 
@@ -34,7 +35,6 @@ import custom_components.neviweb as neviweb
 from . import (
     NeviwebClient,
     NeviwebDeviceInfo,
-    SCAN_INTERVAL
 )
 from .const import (
     DOMAIN,
@@ -52,6 +52,7 @@ from .const import (
     MODE_OFF,
     MODE_AWAY,
 )
+from .coordinator import NeviwebCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,15 +97,18 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     entities = []
     for device in data.devices:
         if device.type in IMPLEMENTED_DEVICE_TYPES:
-            entities.append(NeviwebThermostat(data.neviweb_client, device))
+            entities.append(NeviwebThermostat(
+                data.neviweb_client, device, data.coordinators[device.id]))
             
     async_add_entities(entities, True)
 
-class NeviwebThermostat(ClimateEntity):
+class NeviwebThermostat(CoordinatorEntity, ClimateEntity):
     """Implementation of a Neviweb thermostat."""
 
-    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo):
+    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo,
+        coordinator: NeviwebCoordinator):
         """Initialize."""
+        super().__init__(coordinator)
         self._device = device
         self._client = client
         self._wattage = 0
@@ -120,51 +124,24 @@ class NeviwebThermostat(ClimateEntity):
         self._is_low_voltage = device.type in IMPLEMENTED_LOW_VOLTAGE
         _LOGGER.debug("Setting up climate %s", self._device.name)
 
+    def _handle_coordinator_update(self, write_state=True):
+        data = self.coordinator.data or {}
+        self._cur_temp = float(data.get(ATTR_ROOM_TEMPERATURE, {}).get("value", 0))
+        self._target_temp = float(data.get(ATTR_ROOM_SETPOINT, 0)) \
+            if data.get(ATTR_SETPOINT_MODE) != MODE_OFF else 0.0
+        self._heat_level = data.get(ATTR_OUTPUT_PERCENT_DISPLAY, 0)
+        self._rssi = data.get(ATTR_RSSI)
+        self._operation_mode = data.get(ATTR_SETPOINT_MODE, MODE_OFF)
+        self._min_temp = data.get(ATTR_ROOM_SETPOINT_MIN, 0)
+        self._max_temp = data.get(ATTR_ROOM_SETPOINT_MAX, 0)
+        if not self._is_low_voltage:
+            self._wattage = data.get("wattage", 0)
+        if write_state:
+            super()._handle_coordinator_update()
+
     async def async_update(self):
         """Get the latest data from Neviweb and update the state."""
-        if not self._is_low_voltage:
-            WATT_ATTRIBUTE = [ATTR_WATTAGE]
-        else:
-            WATT_ATTRIBUTE = []
-        start = time.time()
-        device_data = await self._client.async_get_device_attributes(
-            self.unique_id, UPDATE_ATTRIBUTES + WATT_ATTRIBUTE)
-        end = time.time()
-        elapsed = round(end - start, 3)
-        _LOGGER.debug("Updating %s (%s sec): %s",
-            self._device.name, elapsed, device_data)
-
-        if "error" not in device_data:
-            if "errorCode" not in device_data:
-                self._cur_temp = float(device_data[ATTR_ROOM_TEMPERATURE]["value"])
-                self._target_temp = float(device_data[ATTR_ROOM_SETPOINT]) if \
-                    device_data[ATTR_SETPOINT_MODE] != MODE_OFF else 0.0
-                self._heat_level = device_data[ATTR_OUTPUT_PERCENT_DISPLAY]
-                #self._alarm = device_data["alarm"]
-                self._rssi = device_data[ATTR_RSSI]
-                self._operation_mode = device_data[ATTR_SETPOINT_MODE]
-                self._min_temp = device_data[ATTR_ROOM_SETPOINT_MIN]
-                self._max_temp = device_data[ATTR_ROOM_SETPOINT_MAX]
-                if not self._is_low_voltage:
-                    self._wattage = device_data[ATTR_WATTAGE]["value"]
-                return
-            else:
-                if device_data["errorCode"] == "ReadTimeout":
-                    _LOGGER.warning("Error in reading device %s: (%s), too slow to respond or busy.", self._device.name, device_data)
-                else:
-                    _LOGGER.warning("Unknown errorCode, device: %s, error: %s", self._device.name, device_data)
-            return
-        else:
-            if device_data["error"]["code"] == "DVCCOMMTO":  
-                _LOGGER.warning("Cannot update %s: %s. Device is busy or does not respond quickly enough.", self._device.name, device_data)
-            elif device_data["error"]["code"] == "SVCINVREQ":
-                _LOGGER.warning("Invalid or malformed request to Neviweb, %s:", device_data)
-            elif device_data["error"]["code"] == "DVCUNVLB":
-                _LOGGER.warning("Device %s unavailable, Neviweb maintnance update, %s:", self._device.name, device_data)
-            elif device_data["error"]["code"] == "SVCERR":
-                _LOGGER.warning("Device %s statistics unavailables, %s:", self._device.name, device_data)
-            else:
-                _LOGGER.warning("Unknown error, device: %s, error: %s", self._device.name, device_data)
+        self._handle_coordinator_update(False)
 
     @property
     def unique_id(self):
@@ -283,6 +260,7 @@ class NeviwebThermostat(ClimateEntity):
             await self.async_set_hvac_mode(hvac_mode)
         if temperature is not None:
             await self._client.async_set_temperature(self.unique_id, temperature)
+        await self.coordinator.async_request_refresh()
         
 
     async def async_set_hvac_mode(self, hvac_mode):
@@ -295,6 +273,8 @@ class NeviwebThermostat(ClimateEntity):
             await self._client.async_set_setpoint_mode(self.unique_id, MODE_AUTO)
         else:
             _LOGGER.error("Unable to set hvac mode: %s.", hvac_mode)
+            return
+        await self.coordinator.async_request_refresh()
 
     async def async_set_preset_mode(self, preset_mode):
         """Activate a preset."""
@@ -311,3 +291,5 @@ class NeviwebThermostat(ClimateEntity):
             await self.async_set_hvac_mode(self.hvac_mode)
         else:
             _LOGGER.error("Unable to set preset mode: %s.", preset_mode)
+            return
+        await self.coordinator.async_request_refresh()

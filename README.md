@@ -61,6 +61,7 @@ There are two methods to install this custom component:
           __init__.py
           light.py
           switch.py
+          sensor.py
           climate.py
           const.py
       ...
@@ -142,7 +143,6 @@ customize: !include customize.yaml
 
 ## TO DO
 - Document each available services for every platforms + available attributes.
-- Explore how to automatically setup sensors in HA that will report the states of a specific device attribute (i.e. the wattage of a switch device)
 
 ## Contributing
 You see something wrong or something that could be improved? Don't hesitate to fork me and send me pull requests.

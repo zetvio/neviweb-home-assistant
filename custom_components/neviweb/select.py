@@ -5,6 +5,7 @@ import voluptuous as vol
 import time
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from datetime import timedelta
 
@@ -12,7 +13,6 @@ import custom_components.neviweb as neviweb
 from . import (
     NeviwebClient,
     NeviwebDeviceInfo,
-    SCAN_INTERVAL,
 )
 from .const import (
     DOMAIN,
@@ -20,6 +20,7 @@ from .const import (
     MODE_MANUAL,
     ATTR_POWER_MODE,
 )
+from .coordinator import NeviwebCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,19 +37,29 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     entities = []
     for device in data.devices:
         if device.sku in IMPLEMENTED_POWER_MODE_SKU:
-            entities.append(NeviwebSelect(data.neviweb_client, device))
+            entities.append(NeviwebSelect(
+                data.neviweb_client, device, data.coordinators[device.id]))
 
     async_add_entities(entities, True)
 
 
-class NeviwebSelect(SelectEntity):
+class NeviwebSelect(CoordinatorEntity, SelectEntity):
 
-    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo):
+    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo,
+        coordinator: NeviwebCoordinator):
         """Initialize."""
+        super().__init__(coordinator)
         self._device = device
         self._client = client
         self._attr_current_option = None
         self._attr_options = [MODE_AUTO, MODE_MANUAL]
+
+    def _handle_coordinator_update(self, write_state=True):
+        data = self.coordinator.data or {}
+        self._attr_current_option = data.get(
+            "operation_mode", MODE_MANUAL)
+        if write_state:
+            super()._handle_coordinator_update()
 
     @property
     def unique_id(self):
@@ -86,37 +97,8 @@ class NeviwebSelect(SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         await self._client.async_set_operation_mode(self.unique_id, option)
+        await self.coordinator.async_request_refresh()
 
     async def async_update(self):
         """Get the latest data from Neviweb and update the state."""
-        start = time.time()
-        device_data = await self._client.async_get_device_attributes(
-            self.unique_id, UPDATE_ATTRIBUTES_POWER_MODE)
-        end = time.time()
-        elapsed = round(end - start, 3)
-        _LOGGER.debug("Updating %s (%s sec): %s",
-            self._device.name, elapsed, device_data)
-        if "error" not in device_data:
-            if "errorCode" not in device_data:
-                self._attr_current_option = device_data[ATTR_POWER_MODE] if \
-                    device_data[ATTR_POWER_MODE] is not None else MODE_MANUAL
-                return
-            else:
-                if device_data["errorCode"] == "ReadTimeout":
-                    _LOGGER.warning("Error in reading device %s: (%s), too slow to respond or busy.", self._device.name, device_data)
-                else:
-                    _LOGGER.warning("Unknown errorCode, device: %s, error: %s", self._device.name, device_data)
-            return
-        else:
-            if device_data["error"]["code"] == "DVCCOMMTO":
-                _LOGGER.warning("Cannot update %s: %s. Device is busy or does not respond quickly enough.", self._device.name, device_data)
-            elif device_data["error"]["code"] == "SVCINVREQ":
-                _LOGGER.warning("Invalid or malformed request to Neviweb, %s:",  device_data)
-            elif device_data["error"]["code"] == "DVCACTNSPTD":
-                _LOGGER.warning("Device action not supported, %s:",  device_data)
-            elif device_data["error"]["code"] == "DVCUNVLB":
-                _LOGGER.warning("Device %s unavailable, Neviweb maintnance update, %s:", self._device.name, device_data)
-            elif device_data["error"]["code"] == "SVCERR":
-                _LOGGER.warning("Device %s statistics unavailables, %s:", self._device.name, device_data)
-            else:
-                _LOGGER.warning("Unknown error, device: %s, error: %s", self._device.name, device_data)
+        self._handle_coordinator_update(False)

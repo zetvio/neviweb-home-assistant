@@ -29,7 +29,13 @@ async def async_validate_input(hass: core.HomeAssistant, data):
     """
     session = async_get_clientsession(hass)
     client = NeviwebClient(session, data[CONF_EMAIL], data[CONF_PASSWORD])
-    await client.async_login()
+    try:
+        await client.async_login()
+    finally:
+        try:
+            await client.async_logout()
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.warning("Unable to close Neviweb validation session")
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):

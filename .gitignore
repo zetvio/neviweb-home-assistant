@@ -106,3 +106,5 @@ LICENSE
 .vscode/
 
 .idea.*
+
+startup-logs.log
