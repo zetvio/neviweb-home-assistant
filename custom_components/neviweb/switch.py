@@ -1,6 +1,5 @@
 """Support for Neviweb switches."""
 
-import asyncio
 import logging
 
 import voluptuous as vol
@@ -14,8 +13,6 @@ import custom_components.neviweb as neviweb
 from . import NeviwebClient, NeviwebDeviceInfo
 from .const import (
     DOMAIN,
-    ATTR_MOTOR_POSITION,
-    ATTR_MOTOR_TARGET_POSITION,
     ATTR_ONOFF,
     ATTR_WATTAGE_INSTANT,
     MODE_MANUAL,
@@ -30,7 +27,6 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
 
 IMPLEMENTED_LOAD_CONTROLLER_TYPES = [120]
-IMPLEMENTED_VALVE_SKU = ["VA4200WZ", "VA4201WZ", "VA4200ZB"]
 IMPLEMENTED_OUTLET_SKU = ["SP2600ZB", "SP2610ZB"]
 IMPLEMENTED_CALYPSO_SKU = ["RM3500ZB"]
 
@@ -43,9 +39,6 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     for device in data.devices:
         if device.type in IMPLEMENTED_LOAD_CONTROLLER_TYPES:
             entities.append(NeviwebSwitchLoadController(
-                data.neviweb_client, device, data.coordinators[device.id]))
-        elif device.sku in IMPLEMENTED_VALVE_SKU:
-            entities.append(NeviwebSwitchValve(
                 data.neviweb_client, device, data.coordinators[device.id]))
         elif device.sku in IMPLEMENTED_OUTLET_SKU or \
             device.sku in IMPLEMENTED_CALYPSO_SKU:
@@ -179,50 +172,6 @@ class NeviwebSwitchLoadController(NeviwebSwitchBase):
     def is_standby(self):
         """Return true if device is in standby."""
         return self._current_power_w == 0
-
-class NeviwebSwitchValve(NeviwebSwitchBase):
-    """Implementation of a Neviweb water valve switch."""
-    def __init__(self, client: NeviwebClient, device: NeviwebDeviceInfo,
-        coordinator: NeviwebCoordinator):
-        """Initialize."""
-        super().__init__(client, device, coordinator)
-        self._motor_position = 0
-        self._motor_target_position = 0
-        _LOGGER.debug("Setting up valve %s", self._device.name)
-
-    def _handle_coordinator_update(self, write_state=True):
-        data = self.coordinator.data or {}
-        self._motor_position = data.get("motor_position", 0.0)
-        self._motor_target_position = data.get("motor_target_position", 0.0)
-        if write_state:
-            super()._handle_coordinator_update()
-
-    async def async_update(self):
-        """Get the latest data from Neviweb and update the state."""
-        self._handle_coordinator_update(False)
-
-    @property
-    def is_on(self):
-        """Return current operation i.e. ON, OFF """
-        return self._motor_position != 0
-
-    async def async_turn_on(self, **kwargs):
-        """Turn the device on."""
-        await self._client.async_set_motor_position(self.unique_id, 100)
-        await asyncio.sleep(7)
-        await self.coordinator.async_request_refresh()
-
-    async def async_turn_off(self, **kwargs):
-        """Turn the device off."""
-        await self._client.async_set_motor_position(self.unique_id, 0)
-        await asyncio.sleep(7)
-        await self.coordinator.async_request_refresh()
-
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes."""
-        return {'motor_target_position': self._motor_target_position}
-
 
 class NeviwebSwitchOutlet(NeviwebSwitchBase):
     """Implementation of a Neviweb outlet switch."""

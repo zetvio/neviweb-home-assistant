@@ -10,6 +10,7 @@ NEVIWEB_PLATFORMS = [
     Platform.CLIMATE,
     Platform.LIGHT,
     Platform.SWITCH,
+    Platform.VALVE,
     Platform.SELECT,
     Platform.SENSOR,
 ]
