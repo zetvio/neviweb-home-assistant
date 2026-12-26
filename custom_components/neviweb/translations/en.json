@@ -9,6 +9,14 @@
                     "password": "Password",
                     "scan_interval": "Scan interval (seconds)"
                 }
+            },
+            "reconfigure": {
+                "title": "Reconfigure neviweb",
+                "description": "Update your Neviweb credentials.",
+                "data": {
+                    "email": "Email",
+                    "password": "Password"
+                }
             }
         },
         "error": {
@@ -18,7 +26,20 @@
         },
         "abort": {
             "already_configured": "Account is already configured",
-            "already_in_progress": "Configuration flow is already in progress"
+            "already_in_progress": "Configuration flow is already in progress",
+            "reconfigure_successful": "Reconfiguration was successful",
+            "unique_id_mismatch": "The email address must match the configured account."
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Configure neviweb",
+                "description": "Adjust polling options for neviweb.",
+                "data": {
+                    "scan_interval": "Scan interval (seconds)"
+                }
+            }
         }
     }
 }

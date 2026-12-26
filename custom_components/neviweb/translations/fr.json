@@ -9,6 +9,14 @@
                     "password": "Mot de passe",
                     "scan_interval": "Intervalle d'actualisation (secondes)"
                 }
+            },
+            "reconfigure": {
+                "title": "Reconfigurer neviweb",
+                "description": "Mettre à jour vos identifiants Neviweb.",
+                "data": {
+                    "email": "Courriel",
+                    "password": "Mot de passe"
+                }
             }
         },
         "error": {
@@ -18,7 +26,20 @@
         },
         "abort": {
             "already_configured": "Le compte est déjà configuré",
-            "already_in_progress": "La configuration est déjà en cours"
+            "already_in_progress": "La configuration est déjà en cours",
+            "reconfigure_successful": "Reconfiguration réussie",
+            "unique_id_mismatch": "L'adresse courriel doit correspondre au compte configuré."
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Configurer neviweb",
+                "description": "Ajuster les options d'actualisation pour neviweb.",
+                "data": {
+                    "scan_interval": "Intervalle d'actualisation (secondes)"
+                }
+            }
         }
     }
 }

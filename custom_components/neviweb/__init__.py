@@ -97,8 +97,12 @@ async def async_setup_entry(hass, entry):
         await client.async_logout()
         return False
 
-    scan_interval = timedelta(seconds=entry.data.get(CONF_SCAN_INTERVAL,
-        DEFAULT_SCAN_INTERVAL))
+    scan_interval = timedelta(
+        seconds=entry.options.get(
+            CONF_SCAN_INTERVAL,
+            entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+        )
+    )
     data = NeviwebData(hass, client, devices, scan_interval)
     hass.data[DOMAIN] = data
 
@@ -159,7 +163,14 @@ async def async_setup_entry(hass, entry):
         await client.async_logout()
         raise
 
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+
     return True
+
+
+async def async_reload_entry(hass, entry):
+    """Reload config entry when options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass, entry):
