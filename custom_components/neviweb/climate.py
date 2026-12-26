@@ -52,7 +52,7 @@ from .const import (
     MODE_OFF,
     MODE_AWAY,
 )
-from .coordinator import NeviwebCoordinator
+from .coordinator import NeviwebCoordinator, _value
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,16 +126,25 @@ class NeviwebThermostat(CoordinatorEntity, ClimateEntity):
 
     def _handle_coordinator_update(self, write_state=True):
         data = self.coordinator.data or {}
-        self._cur_temp = float(data.get(ATTR_ROOM_TEMPERATURE, {}).get("value", 0))
-        self._target_temp = float(data.get(ATTR_ROOM_SETPOINT, 0)) \
-            if data.get(ATTR_SETPOINT_MODE) != MODE_OFF else 0.0
-        self._heat_level = data.get(ATTR_OUTPUT_PERCENT_DISPLAY, 0)
-        self._rssi = data.get(ATTR_RSSI)
+        cur_temp = _value(data.get(ATTR_ROOM_TEMPERATURE))
+        self._cur_temp = float(cur_temp) if cur_temp is not None else None
         self._operation_mode = data.get(ATTR_SETPOINT_MODE, MODE_OFF)
-        self._min_temp = data.get(ATTR_ROOM_SETPOINT_MIN, 0)
-        self._max_temp = data.get(ATTR_ROOM_SETPOINT_MAX, 0)
+        target_temp = _value(data.get(ATTR_ROOM_SETPOINT))
+        self._target_temp = (
+            float(target_temp)
+            if self._operation_mode != MODE_OFF and target_temp is not None
+            else None
+        )
+        heat_level = data.get(ATTR_OUTPUT_PERCENT_DISPLAY)
+        self._heat_level = heat_level if heat_level is not None else 0
+        self._rssi = data.get(ATTR_RSSI)
+        min_temp = data.get(ATTR_ROOM_SETPOINT_MIN)
+        self._min_temp = min_temp if min_temp is not None else 0
+        max_temp = data.get(ATTR_ROOM_SETPOINT_MAX)
+        self._max_temp = max_temp if max_temp is not None else 0
         if not self._is_low_voltage:
-            self._wattage = data.get("wattage", 0)
+            wattage = data.get("wattage")
+            self._wattage = wattage if wattage is not None else 0
         if write_state:
             super()._handle_coordinator_update()
 

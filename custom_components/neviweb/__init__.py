@@ -2,6 +2,7 @@ import logging
 import asyncio
 import time
 from datetime import timedelta
+from aiohttp import ClientTimeout
 from tenacity import (
     retry,
     wait_random_exponential,
@@ -30,7 +31,7 @@ from .const import (
     ATTR_SIGNATURE,
     NEVIWEB_URL,
     NEVIWEB_PLATFORMS,
-    DEFAULT_SCAN_INTEVAL,
+    DEFAULT_SCAN_INTERVAL,
     NEVIWEB_GATEWAY_SKU,
 )
 from .coordinator import NeviwebCoordinator
@@ -43,6 +44,7 @@ HTTP_GET = "GET"
 HTTP_POST = "POST"
 HTTP_PUT = "PUT"
 RATELIMIT_PER_SECOND = 10
+REQUEST_TIMEOUT = 30
 INITIAL_REFRESH_TIMEOUT = 30
 
 async def async_setup(hass, hass_config):
@@ -70,23 +72,33 @@ async def async_setup_entry(hass, entry):
     client = NeviwebClient(session, email, password)
     await client.async_login()
 
-    locations = await client.async_get_locations()
-    devices = []
-    for location in locations:
-        raw_devices = await client.async_get_location_devices(location.id)
-        groups = await client.async_get_location_groups(location.id)
-        for device_data in raw_devices:
-            group = groups[device_data["group$id"]] \
-                if device_data["group$id"] is not None else NeviwebGroup(None)
-            devices.append(NeviwebDeviceInfo(device_data, location, group))
-  
+    try:
+        locations = await client.async_get_locations()
+        devices = []
+        for location in locations:
+            raw_devices = await client.async_get_location_devices(location.id)
+            groups = await client.async_get_location_groups(location.id)
+            for device_data in raw_devices:
+                group_id = device_data.get("group$id")
+                group = groups.get(group_id) if group_id is not None else None
+                devices.append(
+                    NeviwebDeviceInfo(
+                        device_data,
+                        location,
+                        group if group is not None else NeviwebGroup(None),
+                    )
+                )
+    except Exception:
+        await client.async_logout()
+        raise
+
     if len(devices) == 0:
         _LOGGER.error("No neviweb devices found.")
         await client.async_logout()
         return False
 
     scan_interval = timedelta(seconds=entry.data.get(CONF_SCAN_INTERVAL,
-        DEFAULT_SCAN_INTEVAL))
+        DEFAULT_SCAN_INTERVAL))
     data = NeviwebData(hass, client, devices, scan_interval)
     hass.data[DOMAIN] = data
 
@@ -191,6 +203,10 @@ class PyNeviwebError(Exception):
     pass
 
 
+class NeviwebAuthError(PyNeviwebError):
+    """An authentication failure against the Neviweb API."""
+
+
 class NeviwebCommunicationError(PyNeviwebError):
     """A temporary Neviweb device communication failure."""
 
@@ -223,12 +239,17 @@ class NeviwebDeviceInfo(object):
         self.name = device_info.get("name")
         self.vendor = device_info.get("vendor")
         self.sku = device_info.get("sku")
-        self.software_version = "{}.{}.{}".format(
-            device_info["signature"]["softVersion"]["major"],
-            device_info["signature"]["softVersion"]["middle"],
-            device_info["signature"]["softVersion"]["minor"])
-        self.type = device_info["signature"]["type"] if "type" in \
-            device_info["signature"] else ""
+        signature = device_info.get("signature") or {}
+        soft_version = signature.get("softVersion") or {}
+        if soft_version:
+            self.software_version = "{}.{}.{}".format(
+                soft_version.get("major", 0),
+                soft_version.get("middle", 0),
+                soft_version.get("minor", 0),
+            )
+        else:
+            self.software_version = None
+        self.type = signature.get("type", "")
         self.location = location
         self.group = group
         self.via_device_id = None
@@ -418,7 +439,7 @@ class NeviwebClient(object):
             self._last_request = time.monotonic()
         async with self._session.request(
             method, url, headers=self._headers, params=params, json=json,
-            data=data) as resp:
+            data=data, timeout=ClientTimeout(total=REQUEST_TIMEOUT)) as resp:
             if resp.status != 200:
                 _LOGGER.error("Bad response status %s", resp)
                 raise PyNeviwebError("Bad response status")
@@ -444,7 +465,7 @@ class NeviwebClient(object):
                 raise PyNeviwebError("Too many sessions")
             if error_code == "USRINVUP":
                 # This error is expected during login with bad credentials
-                raise PyNeviwebError("Invalid credentials")
+                raise NeviwebAuthError("Invalid credentials")
             if error_code == "DVCCOMMTO":
                 _LOGGER.warning(
                     "Neviweb device %s communication timeout%s: %s",

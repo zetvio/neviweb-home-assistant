@@ -4,7 +4,7 @@
   "zip_release": false,
   "filename": false,
   "render_readme": true,
-  "domains": ["climate", "light", "switch", "sensor"],
+  "domains": ["climate", "light", "switch", "valve", "select", "sensor"],
   "country": ["CA"],
   "iot_class": "Cloud Polling"
 }

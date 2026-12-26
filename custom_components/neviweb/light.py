@@ -215,7 +215,7 @@ class NeviwebLight(CoordinatorEntity, LightEntity):
 
     async def async_set_occupancy_mode(self, occupancy_mode):
         _LOGGER.debug("async_set_occupancy_mode %s for %s ", occupancy_mode,
-            self._name)
+            self._device.name)
         await self._client.async_set_occupancy_mode(self.unique_id, occupancy_mode)
         await self.coordinator.async_request_refresh()
         

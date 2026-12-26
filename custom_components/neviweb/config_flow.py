@@ -8,16 +8,26 @@ from homeassistant import config_entries, core
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_SCAN_INTERVAL
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import NeviwebClient, PyNeviwebError
-from .const import DOMAIN, DEFAULT_SCAN_INTEVAL
+from . import (
+    NeviwebAuthError,
+    NeviwebClient,
+    NeviwebCommunicationError,
+    PyNeviwebError,
+)
+from .const import DOMAIN, DEFAULT_SCAN_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
+
+MIN_SCAN_INTERVAL = 60
+MAX_SCAN_INTERVAL = 600
 
 DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): str,
         vol.Required(CONF_PASSWORD): str,
-        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTEVAL): int,
+        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.All(
+            vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL)
+        ),
     }
 )
 
@@ -55,11 +65,14 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=user_input[CONF_EMAIL], data=user_input
                 )
-            except (asyncio.TimeoutError, ClientError):
+            except (asyncio.TimeoutError, ClientError, NeviwebCommunicationError):
                 errors["base"] = "cannot_connect"
-            except PyNeviwebError:
+            except NeviwebAuthError:
                 _LOGGER.error("Authentication failed for neviweb")
                 errors["base"] = "invalid_auth"
+            except PyNeviwebError as err:
+                _LOGGER.error("Neviweb error during setup: %s", err)
+                errors["base"] = "unknown"
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"

@@ -37,7 +37,7 @@ class NeviwebLoadControllerSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def device_info(self):
-        return {
+        device_info = {
             "identifiers": {
                 (DOMAIN, self._device.id),
                 (DOMAIN, self._device.identifier),
@@ -49,6 +49,9 @@ class NeviwebLoadControllerSensor(CoordinatorEntity, SensorEntity):
             "suggested_area": self._device.group.name,
             "configuration_url": self._device.configuration_url,
         }
+        if self._device.via_device_id:
+            device_info["via_device_id"] = self._device.via_device_id
+        return device_info
 
     async def async_update(self):
         return

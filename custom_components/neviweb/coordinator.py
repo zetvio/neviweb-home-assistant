@@ -126,10 +126,9 @@ class NeviwebCoordinator(DataUpdateCoordinator):
                 "wattage_override": _value(
                     raw_data.get(ATTR_WATTAGE_OVERRIDE), 0),
                 "occupancy": raw_data.get(ATTR_OCCUPANCY_MODE),
-                "motor_position": _value(
-                    raw_data.get(ATTR_MOTOR_POSITION), 0.0),
+                "motor_position": _value(raw_data.get(ATTR_MOTOR_POSITION)),
                 "motor_target_position": _value(
-                    raw_data.get(ATTR_MOTOR_TARGET_POSITION), 0.0),
+                    raw_data.get(ATTR_MOTOR_TARGET_POSITION)),
                 "on_off": raw_data.get(ATTR_ONOFF),
             })
 
