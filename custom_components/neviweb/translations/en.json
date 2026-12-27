@@ -17,6 +17,14 @@
                     "email": "Email",
                     "password": "Password"
                 }
+            },
+            "reauth_confirm": {
+                "title": "Reauthenticate neviweb",
+                "description": "Your Neviweb credentials need to be updated.",
+                "data": {
+                    "email": "Email",
+                    "password": "Password"
+                }
             }
         },
         "error": {
@@ -28,6 +36,7 @@
             "already_configured": "Account is already configured",
             "already_in_progress": "Configuration flow is already in progress",
             "reconfigure_successful": "Reconfiguration was successful",
+            "reauth_successful": "Reauthentication was successful",
             "unique_id_mismatch": "The email address must match the configured account."
         }
     },
@@ -41,6 +50,20 @@
                 }
             }
         }
+    },
+    "entity": {
+        "select": {
+            "operation_mode": {
+                "name": "Operation mode"
+            }
+        },
+        "sensor": {
+            "current_power": {
+                "name": "Current power"
+            },
+            "today_energy": {
+                "name": "Today energy"
+            }
+        }
     }
 }
-  

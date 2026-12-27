@@ -5,12 +5,13 @@ from datetime import timedelta
 import logging
 
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_SCAN_INTERVAL
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .api import (
+    NeviwebAuthError,
     NeviwebClient,
     NeviwebDeviceInfo,
     NeviwebGroup,
@@ -78,7 +79,12 @@ async def async_setup_entry(hass, entry):
 
     session = async_get_clientsession(hass)
     client = NeviwebClient(session, email, password)
-    await client.async_login()
+    try:
+        await client.async_login()
+    except NeviwebAuthError as err:
+        raise ConfigEntryAuthFailed(
+            f"Invalid Neviweb credentials: {err}"
+        ) from err
 
     try:
         locations = await client.async_get_locations()

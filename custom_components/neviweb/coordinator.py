@@ -3,10 +3,13 @@
 from datetime import timedelta
 import logging
 
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
+
+from .api import NeviwebAuthError
 
 from .const import (
     ATTR_INTENSITY,
@@ -140,8 +143,12 @@ class NeviwebCoordinator(DataUpdateCoordinator):
                     if daily_stats and daily_stats[0] is not None else None
                 )
             return data
-        except UpdateFailed:
+        except (ConfigEntryAuthFailed, UpdateFailed):
             raise
+        except NeviwebAuthError as err:
+            raise ConfigEntryAuthFailed(
+                f"Neviweb authentication failed: {err}"
+            ) from err
         except Exception as err:
             raise UpdateFailed(
                 f"Error communicating with device {self.device_id}: {err}"

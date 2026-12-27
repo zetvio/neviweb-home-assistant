@@ -17,6 +17,14 @@
                     "email": "Courriel",
                     "password": "Mot de passe"
                 }
+            },
+            "reauth_confirm": {
+                "title": "Réauthentifier neviweb",
+                "description": "Vos identifiants Neviweb doivent être mis à jour.",
+                "data": {
+                    "email": "Courriel",
+                    "password": "Mot de passe"
+                }
             }
         },
         "error": {
@@ -28,6 +36,7 @@
             "already_configured": "Le compte est déjà configuré",
             "already_in_progress": "La configuration est déjà en cours",
             "reconfigure_successful": "Reconfiguration réussie",
+            "reauth_successful": "Réauthentification réussie",
             "unique_id_mismatch": "L'adresse courriel doit correspondre au compte configuré."
         }
     },
@@ -41,6 +50,20 @@
                 }
             }
         }
+    },
+    "entity": {
+        "select": {
+            "operation_mode": {
+                "name": "Mode de fonctionnement"
+            }
+        },
+        "sensor": {
+            "current_power": {
+                "name": "Puissance actuelle"
+            },
+            "today_energy": {
+                "name": "Énergie d'aujourd'hui"
+            }
+        }
     }
 }
-  

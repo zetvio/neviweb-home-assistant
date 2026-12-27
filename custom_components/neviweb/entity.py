@@ -11,6 +11,8 @@ from .coordinator import NeviwebCoordinator
 class NeviwebEntity(CoordinatorEntity):
     """Base entity shared by all Neviweb platforms."""
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         client: NeviwebClient | None,
@@ -22,7 +24,7 @@ class NeviwebEntity(CoordinatorEntity):
         self._client = client
         self._device = device
         self._attr_unique_id = device.id
-        self._attr_name = device.formatted_name
+        self._attr_name = None
 
     @property
     def device_info(self) -> DeviceInfo:

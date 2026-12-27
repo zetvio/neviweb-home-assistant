@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 
-from aiohttp import ClientTimeout
+from aiohttp import ClientTimeout, ContentTypeError
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -21,7 +21,6 @@ from .const import (
     ATTR_ROOM_SETPOINT,
     ATTR_SETPOINT_MODE,
     ATTR_SIGNATURE,
-    DOMAIN,
     NEVIWEB_URL,
 )
 
@@ -34,10 +33,11 @@ HTTP_PUT = "PUT"
 RATELIMIT_PER_SECOND = 10
 REQUEST_TIMEOUT = 30
 MAX_RETRY_ATTEMPTS = 5
+ERROR_BODY_PREVIEW_LEN = 200
 
 
 def _neviweb_retry_wait(retry_state):
-    """Back off API communication retries."""
+    """Back off API communication and transient HTTP retries."""
     return wait_random_exponential(multiplier=1, max=15)(retry_state)
 
 
@@ -51,6 +51,10 @@ class NeviwebAuthError(PyNeviwebError):
 
 class NeviwebSessionExpiredError(PyNeviwebError):
     """The active Neviweb session has expired."""
+
+
+class NeviwebTransientError(PyNeviwebError):
+    """A temporary HTTP/server error (429, 5xx, or invalid JSON response)."""
 
 
 class NeviwebCommunicationError(PyNeviwebError):
@@ -113,7 +117,6 @@ class NeviwebDeviceInfo:
         self.location = location
         self.group = group
         self.via_device_id = None
-        self.formatted_name = f"{DOMAIN} {self.location.name} {self.name}"
         self.configuration_url = (
             f"{NEVIWEB_URL}/locations/{self.location.id}/devices/{self.id}/settings"
         )
@@ -130,10 +133,16 @@ class NeviwebClient:
         self._headers: dict[str, str] = {}
         self._account: NeviwebAccount | None = None
         self._request_lock = asyncio.Lock()
+        self._login_lock = asyncio.Lock()
         self._last_request = 0.0
 
     async def async_login(self) -> None:
         """Authenticate and open a Neviweb session."""
+        async with self._login_lock:
+            await self._async_login_unlocked()
+
+    async def _async_login_unlocked(self) -> None:
+        """Perform login while the caller holds self._login_lock."""
         url = API_URL + "/login"
         payload = {
             "username": self._email,
@@ -141,7 +150,15 @@ class NeviwebClient:
             "interface": "neviweb",
             "stayConnected": 1,
         }
-        response = await self._async_http_request(HTTP_POST, url, json=payload)
+        response = await self._async_http_request(
+            HTTP_POST, url, json=payload, allow_relogin=False
+        )
+        if (
+            not isinstance(response, dict)
+            or "session" not in response
+            or "account" not in response
+        ):
+            raise PyNeviwebError("Unexpected login response from Neviweb")
         self._headers["Session-Id"] = response["session"]
         self._account = NeviwebAccount(response["account"])
 
@@ -150,7 +167,9 @@ class NeviwebClient:
         if "Session-Id" not in self._headers:
             return
         try:
-            await self._async_request_once(HTTP_GET, API_URL + "/logout")
+            await self._async_request_once(
+                HTTP_GET, API_URL + "/logout", allow_relogin=False
+            )
         except Exception as err:  # pylint: disable=broad-except
             _LOGGER.warning("Unable to close Neviweb session: %s", err)
         finally:
@@ -229,7 +248,7 @@ class NeviwebClient:
             HTTP_GET, url, device_id=device_id
         )
         _LOGGER.debug("Daily stats for %s: %s", device_id, response)
-        if "values" in response:
+        if isinstance(response, dict) and "values" in response:
             return response["values"]
         return []
 
@@ -281,7 +300,9 @@ class NeviwebClient:
 
     @retry(
         wait=_neviweb_retry_wait,
-        retry=retry_if_exception_type(NeviwebCommunicationError),
+        retry=retry_if_exception_type(
+            (NeviwebCommunicationError, NeviwebTransientError)
+        ),
         stop=stop_after_attempt(MAX_RETRY_ATTEMPTS),
         reraise=True,
         sleep=asyncio.sleep,
@@ -295,8 +316,9 @@ class NeviwebClient:
         data=None,
         device_id=None,
         retry_communication: bool = True,
+        allow_relogin: bool = True,
     ):
-        """Execute a rate-limited HTTP request with retry on DVCCOMMTO."""
+        """Execute a rate-limited HTTP request with retry on transient errors."""
         return await self._async_request_once(
             method,
             url,
@@ -305,6 +327,7 @@ class NeviwebClient:
             data=data,
             device_id=device_id,
             retry_communication=retry_communication,
+            allow_relogin=allow_relogin,
         )
 
     async def _async_request_once(
@@ -316,44 +339,98 @@ class NeviwebClient:
         data=None,
         device_id=None,
         retry_communication: bool = True,
+        allow_relogin: bool = True,
     ):
-        """Execute a single rate-limited HTTP request."""
+        """Execute a single rate-limited HTTP request, re-logging in once on expiry."""
         async with self._request_lock:
             elapsed = time.monotonic() - self._last_request
             wait_time = (1 / RATELIMIT_PER_SECOND) - elapsed
             if wait_time > 0:
                 await asyncio.sleep(wait_time)
             self._last_request = time.monotonic()
-        async with self._session.request(
-            method,
-            url,
-            headers=self._headers,
-            params=params,
-            json=json,
-            data=data,
-            timeout=ClientTimeout(total=REQUEST_TIMEOUT),
-        ) as resp:
-            if resp.status != 200:
-                _LOGGER.error("Bad response status %s", resp)
-                raise PyNeviwebError("Bad response status")
-            ret = await resp.json()
-            self._handle_errors(ret, device_id, retry_communication)
-            return ret
+
+        used_session = self._headers.get("Session-Id")
+        try:
+            async with self._session.request(
+                method,
+                url,
+                headers=self._headers,
+                params=params,
+                json=json,
+                data=data,
+                timeout=ClientTimeout(total=REQUEST_TIMEOUT),
+            ) as resp:
+                if resp.status == 429 or 500 <= resp.status < 600:
+                    body = (await resp.text())[:ERROR_BODY_PREVIEW_LEN]
+                    _LOGGER.warning(
+                        "Transient HTTP %s from %s: %s", resp.status, url, body
+                    )
+                    raise NeviwebTransientError(f"HTTP {resp.status}: {body}")
+                if resp.status in (401, 403):
+                    body = (await resp.text())[:ERROR_BODY_PREVIEW_LEN]
+                    _LOGGER.error(
+                        "Auth HTTP %s from %s: %s", resp.status, url, body
+                    )
+                    raise NeviwebAuthError(f"HTTP {resp.status}: {body}")
+                if resp.status != 200:
+                    body = (await resp.text())[:ERROR_BODY_PREVIEW_LEN]
+                    _LOGGER.error(
+                        "Client HTTP %s from %s: %s", resp.status, url, body
+                    )
+                    raise PyNeviwebError(f"HTTP {resp.status}: {body}")
+
+                try:
+                    ret = await resp.json(content_type=None)
+                except (ValueError, ContentTypeError) as err:
+                    body = (await resp.text())[:ERROR_BODY_PREVIEW_LEN]
+                    _LOGGER.error(
+                        "Invalid JSON response from %s: %s", url, body
+                    )
+                    raise NeviwebTransientError(
+                        f"Invalid JSON response: {err}"
+                    ) from err
+
+                if not isinstance(ret, (dict, list)):
+                    raise PyNeviwebError(
+                        f"Unexpected JSON response type: {type(ret).__name__}"
+                    )
+
+                self._handle_errors(ret, device_id, retry_communication)
+                return ret
+        except NeviwebSessionExpiredError:
+            if not allow_relogin:
+                raise
+            async with self._login_lock:
+                if self._headers.get("Session-Id") == used_session:
+                    _LOGGER.info(
+                        "Neviweb session expired; attempting automatic re-login"
+                    )
+                    await self._async_login_unlocked()
+            return await self._async_request_once(
+                method,
+                url,
+                params=params,
+                json=json,
+                data=data,
+                device_id=device_id,
+                retry_communication=retry_communication,
+                allow_relogin=False,
+            )
 
     def _handle_errors(
         self,
-        response: dict,
+        response,
         device_id=None,
         retry_communication: bool = True,
     ) -> None:
         """Raise typed exceptions for Neviweb API error payloads."""
-        if "error" not in response:
+        if not isinstance(response, dict) or "error" not in response:
             return
-        error_code = response["error"]["code"]
+        error = response["error"]
+        error_code = error.get("code") if isinstance(error, dict) else error
         if error_code == "USRSESSEXP":
-            _LOGGER.error(
-                "Session expired. Set a scan_interval less than 10 minutes, "
-                "otherwise the session will end. %s",
+            _LOGGER.warning(
+                "Neviweb session expired (scan_interval should be <= 600s): %s",
                 response,
             )
             raise NeviwebSessionExpiredError("Session expired")

@@ -42,11 +42,11 @@ class NeviwebLoadControllerPowerSensor(NeviwebLoadControllerSensor):
     _attr_device_class = SensorDeviceClass.POWER
     _attr_native_unit_of_measurement = UnitOfPower.WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = "current_power"
 
     def __init__(self, client, device, coordinator):
         super().__init__(client, device, coordinator)
         self._attr_unique_id = f"{device.id}_current_power_w"
-        self._attr_name = f"{device.formatted_name} current power"
 
     @property
     def native_value(self):
@@ -59,11 +59,11 @@ class NeviwebLoadControllerEnergySensor(NeviwebLoadControllerSensor):
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_translation_key = "today_energy"
 
     def __init__(self, client, device, coordinator):
         super().__init__(client, device, coordinator)
         self._attr_unique_id = f"{device.id}_today_energy_kwh"
-        self._attr_name = f"{device.formatted_name} today energy"
 
     @property
     def native_value(self):

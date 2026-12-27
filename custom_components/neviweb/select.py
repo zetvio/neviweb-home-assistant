@@ -27,6 +27,7 @@ class NeviwebSelect(NeviwebEntity, SelectEntity):
     """Select entity for Neviweb device operation mode."""
 
     _attr_options = [MODE_AUTO, MODE_MANUAL]
+    _attr_translation_key = "operation_mode"
 
     @property
     def current_option(self):
