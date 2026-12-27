@@ -1,13 +1,35 @@
 """Constants for neviweb component."""
 
+from homeassistant.const import Platform
 import voluptuous as vol
 
 DOMAIN = "neviweb"
 
 NEVIWEB_URL = "https://neviweb.com"
-NEVIWEB_PLATFORMS = ["climate", "light", "switch", "select"]
-NEVIWEB_GATEWAY_SKU = ["GT125", "GT130"]
-DEFAULT_SCAN_INTEVAL = 540
+NEVIWEB_PLATFORMS = [
+    Platform.CLIMATE,
+    Platform.LIGHT,
+    Platform.SWITCH,
+    Platform.VALVE,
+    Platform.SELECT,
+    Platform.SENSOR,
+]
+NEVIWEB_GATEWAY_SKU = {"GT125", "GT130"}
+DEFAULT_SCAN_INTERVAL = 540
+
+# Single source of truth for supported device types and SKUs
+LOW_VOLTAGE_THERMOSTAT_TYPES = {21}
+LINE_VOLTAGE_THERMOSTAT_TYPES = {10, 20}
+THERMOSTAT_TYPES = LINE_VOLTAGE_THERMOSTAT_TYPES | LOW_VOLTAGE_THERMOSTAT_TYPES
+LIGHT_SWITCH_TYPES = {102}
+LIGHT_DIMMER_TYPES = {112}
+LIGHT_TYPES = LIGHT_SWITCH_TYPES | LIGHT_DIMMER_TYPES
+LOAD_CONTROLLER_TYPE = 120
+VALVE_SKUS = {"VA4200WZ", "VA4201WZ", "VA4200ZB"}
+OUTLET_SKUS = {"SP2600ZB", "SP2610ZB"}
+CALYPSO_SKUS = {"RM3500ZB"}
+SWITCH_OUTLET_SKUS = OUTLET_SKUS | CALYPSO_SKUS
+SELECT_SKUS = {"RM3200RF", "RM3250RF"}
 
 ATTR_SIGNATURE = "signature"
 ATTR_POWER_MODE = "powerMode"

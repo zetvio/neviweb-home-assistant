@@ -9,16 +9,61 @@
                     "password": "Mot de passe",
                     "scan_interval": "Intervalle d'actualisation (secondes)"
                 }
+            },
+            "reconfigure": {
+                "title": "Reconfigurer neviweb",
+                "description": "Mettre à jour vos identifiants Neviweb.",
+                "data": {
+                    "email": "Courriel",
+                    "password": "Mot de passe"
+                }
+            },
+            "reauth_confirm": {
+                "title": "Réauthentifier neviweb",
+                "description": "Vos identifiants Neviweb doivent être mis à jour.",
+                "data": {
+                    "email": "Courriel",
+                    "password": "Mot de passe"
+                }
             }
         },
         "error": {
-            "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-            "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
-            "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+            "cannot_connect": "Échec de connexion",
+            "invalid_auth": "Authentification invalide",
+            "unknown": "Erreur inattendue"
         },
         "abort": {
-            "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+            "already_configured": "Le compte est déjà configuré",
+            "already_in_progress": "La configuration est déjà en cours",
+            "reconfigure_successful": "Reconfiguration réussie",
+            "reauth_successful": "Réauthentification réussie",
+            "unique_id_mismatch": "L'adresse courriel doit correspondre au compte configuré."
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Configurer neviweb",
+                "description": "Ajuster les options d'actualisation pour neviweb.",
+                "data": {
+                    "scan_interval": "Intervalle d'actualisation (secondes)"
+                }
+            }
+        }
+    },
+    "entity": {
+        "select": {
+            "operation_mode": {
+                "name": "Mode de fonctionnement"
+            }
+        },
+        "sensor": {
+            "current_power": {
+                "name": "Puissance actuelle"
+            },
+            "today_energy": {
+                "name": "Énergie d'aujourd'hui"
+            }
         }
     }
 }
-  

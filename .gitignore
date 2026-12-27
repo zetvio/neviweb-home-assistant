@@ -104,3 +104,7 @@ ENV/
 LICENSE
 *.code-workspace
 .vscode/
+
+.idea.*
+
+startup-logs.log
