@@ -9,7 +9,7 @@ from homeassistant.core import callback
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_SCAN_INTERVAL
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import (
+from .api import (
     NeviwebAuthError,
     NeviwebClient,
     NeviwebCommunicationError,

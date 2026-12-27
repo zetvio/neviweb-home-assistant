@@ -25,17 +25,16 @@ from .const import (
     ATTR_WATTAGE,
     ATTR_WATTAGE_INSTANT,
     ATTR_WATTAGE_OVERRIDE,
+    LIGHT_TYPES,
+    LOAD_CONTROLLER_TYPE,
     MODE_MANUAL,
+    SELECT_SKUS,
+    SWITCH_OUTLET_SKUS,
+    THERMOSTAT_TYPES,
+    VALVE_SKUS,
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-LOAD_CONTROLLER_TYPE = 120
-THERMOSTAT_TYPES = {10, 20, 21}
-LIGHT_TYPES = {102, 112}
-VALVE_SKUS = {"VA4200WZ", "VA4201WZ", "VA4200ZB"}
-OUTLET_SKUS = {"SP2600ZB", "SP2610ZB", "RM3500ZB"}
-SELECT_SKUS = {"RM3200RF", "RM3250RF"}
 
 THERMOSTAT_ATTRIBUTES = {
     ATTR_SETPOINT_MODE,
@@ -87,6 +86,7 @@ class NeviwebCoordinator(DataUpdateCoordinator):
             name=f"neviweb_{device.id}",
             update_interval=update_interval,
         )
+
     @staticmethod
     def _get_attributes(device):
         attributes = set()
@@ -100,7 +100,7 @@ class NeviwebCoordinator(DataUpdateCoordinator):
             attributes.add(ATTR_POWER_MODE)
         if device.sku in VALVE_SKUS:
             attributes.update(VALVE_ATTRIBUTES)
-        if device.sku in OUTLET_SKUS:
+        if device.sku in SWITCH_OUTLET_SKUS:
             attributes.update(OUTLET_ATTRIBUTES)
         return sorted(attributes)
 
